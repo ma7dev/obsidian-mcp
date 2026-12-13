@@ -156,7 +156,15 @@ export async function startMcp(
             resolve({
               status: res.statusCode,
               headers: res.headers,
-              json: () => JSON.parse(data),
+              json: () =>
+                JSON.parse(
+                  data.startsWith("event:")
+                    ? data
+                        .split("\n")
+                        .find((l) => l.startsWith("data:"))
+                        .slice(5)
+                    : data,
+                ),
               text: () => data,
             });
           } catch (error) {
@@ -176,7 +184,7 @@ export async function startMcp(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": version,
+        ...(method !== "initialize" && { "MCP-Protocol-Version": version }),
         ...(version === protocolVersion && {
           "Mcp-Method": method,
           ...(params.name && { "Mcp-Name": params.name }),

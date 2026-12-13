@@ -67,6 +67,7 @@ export class Permissions {
     this.db
       .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, actor TEXT NOT NULL, chat TEXT NOT NULL, policy TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, expires INTEGER NOT NULL, result TEXT);
+      CREATE TABLE IF NOT EXISTS chat_captures(actor TEXT NOT NULL, chat TEXT NOT NULL, policy TEXT NOT NULL, operation TEXT UNIQUE NOT NULL, path TEXT, PRIMARY KEY(actor,chat,policy));
       CREATE TABLE IF NOT EXISTS grants(actor TEXT NOT NULL, chat TEXT NOT NULL, policy TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(actor,chat,policy,path,kind));
       CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, operation TEXT NOT NULL, event TEXT NOT NULL, at INTEGER NOT NULL);`);
     if (schema === 0) this.db.exec("PRAGMA user_version=1");
@@ -93,6 +94,13 @@ export class Permissions {
         this.now() + (this.policy.grant_ttl_hours ?? 24) * 3600000,
       );
   }
+  private chatCapture(op: Operation) {
+    return !!(
+      this.policy.single_chat_capture &&
+      this.captureDirectory &&
+      inCapture(op.path, this.captureDirectory)
+    );
+  }
   decision(op: Operation): { allowed: boolean; reason: string } {
     if (
       op.action === "delete" ||
@@ -100,7 +108,30 @@ export class Permissions {
       op.action === "rename"
     )
       return { allowed: false, reason: "explicit_approval_required" };
+    const scoped = this.chatCapture(op);
+    if (scoped) {
+      if (!this.chat)
+        return { allowed: false, reason: "missing_chat_identity" };
+      const binding = this.db
+        .prepare(
+          "SELECT path FROM chat_captures WHERE actor=? AND chat=? AND policy=?",
+        )
+        .get(this.actor, this.chat, this.policyKey);
+      if (op.action === "edit" && binding?.path === op.path)
+        return { allowed: true, reason: "conversation_capture" };
+      if (
+        op.action === "create" &&
+        !binding &&
+        path.posix.dirname(op.path) ===
+          this.captureDirectory!.replace(/\/$/, "") &&
+        this.policy.auto_create_directories?.some(
+          (d) => d === "*" || inCapture(op.path, d),
+        )
+      )
+        return { allowed: true, reason: "first_chat_capture" };
+    }
     if (
+      (!scoped || op.action === "edit") &&
       this.agent &&
       this.captureDirectory &&
       inCapture(op.path, this.captureDirectory) &&
@@ -108,6 +139,7 @@ export class Permissions {
     )
       return { allowed: false, reason: "other_agent_note" };
     if (
+      !scoped &&
       op.action === "create" &&
       (this.policy.auto_create_directories ?? []).some(
         (d) => d === "*" || op.path.startsWith(d.replace(/\/$/, "") + "/"),
@@ -115,6 +147,7 @@ export class Permissions {
     )
       return { allowed: true, reason: "automatic_create_directory" };
     if (
+      !scoped &&
       op.action === "edit" &&
       this.agent &&
       this.captureDirectory &&
@@ -217,7 +250,8 @@ export class Permissions {
       throw Error(
         "Deletes and renames need the owner's own confirmation; a reported chat approval is not enough",
       );
-    const allowed = needsOwner ? this.ownerConfirmed(id) : this.allowed(op);
+    const decision = this.decision(op);
+    const allowed = needsOwner ? this.ownerConfirmed(id) : decision.allowed;
     const expires =
       this.now() + (this.policy.approval_ttl_minutes ?? 15) * 60000;
     // Reopening needs a fresh approval; an expired approval ID is never honored.
@@ -256,13 +290,27 @@ export class Permissions {
     }
     if (!allowed && (approval !== id || !canApprove))
       throw Error("Invalid approval");
-    const claimed = this.db
-      .prepare(
-        "UPDATE operations SET state='running' WHERE id=? AND state='pending' AND expires>?",
-      )
-      .run(id, this.now());
-    if (claimed.changes !== 1)
-      throw Error("Approval expired or operation already claimed");
+    const reserve = !needsOwner && decision.reason === "first_chat_capture";
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (reserve)
+        this.db
+          .prepare(
+            "INSERT INTO chat_captures(actor,chat,policy,operation) VALUES(?,?,?,?)",
+          )
+          .run(this.actor, this.chat!, this.policyKey, id);
+      const claimed = this.db
+        .prepare(
+          "UPDATE operations SET state='running' WHERE id=? AND state='pending' AND expires>?",
+        )
+        .run(id, this.now());
+      if (claimed.changes !== 1)
+        throw Error("Approval expired or operation already claimed");
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
     this.event(
       id,
       needsOwner
@@ -275,6 +323,19 @@ export class Permissions {
       const result = await run();
       this.db.exec("BEGIN IMMEDIATE");
       try {
+        if (reserve) {
+          if (
+            result.saved &&
+            path.posix.dirname(result.path) === path.posix.dirname(op.path)
+          )
+            this.db
+              .prepare("UPDATE chat_captures SET path=? WHERE operation=?")
+              .run(result.path, id);
+          else if (!result.saved)
+            this.db
+              .prepare("DELETE FROM chat_captures WHERE operation=?")
+              .run(id);
+        }
         if (op.action === "folder") this.grant(op.path, "folder");
         else if (result.saved && op.action !== "delete")
           this.grant(result.path, "note");
@@ -293,6 +354,8 @@ export class Permissions {
       this.db
         .prepare("UPDATE operations SET state=? WHERE id=?")
         .run(notApplied ? "not_applied" : "uncertain", id);
+      if (notApplied && reserve)
+        this.db.prepare("DELETE FROM chat_captures WHERE operation=?").run(id);
       this.event(id, notApplied ? "not_applied" : "reconciliation_required");
       throw e;
     }

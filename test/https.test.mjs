@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startMcp, protocolVersion } from "./fixtures/https-mcp.mjs";
 
-test("HTTPS MCP requires modern framing and an OAuth token for this vault", async (t) => {
+test("HTTPS MCP supports authenticated initialize and modern discovery", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "obsidian-https-auth-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const vault = join(dir, "vault");
@@ -88,9 +88,21 @@ test("HTTPS MCP requires modern framing and an OAuth token for this vault", asyn
     },
     "2025-11-25",
   );
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.json().result.protocolVersion, "2025-11-25");
+  const oldList = await rpc(ro, "tools/list", {}, "2025-11-25");
   assert.ok(
-    legacy.json().error,
-    "Legacy initialization must fail even with a valid OAuth token",
+    oldList.json().result.tools.some((t) => t.name === "read_note_tool"),
+  );
+  const oldRead = await rpc(
+    ro,
+    "tools/call",
+    { name: "read_note_tool", arguments: { path: "Example.md" } },
+    "2025-11-25",
+  );
+  assert.equal(
+    oldRead.json().result.structuredContent.content,
+    "Synthetic note",
   );
   const discover = await rpc(ro, "server/discover");
   assert.equal(discover.headers["cache-control"], "no-store");
@@ -165,6 +177,7 @@ test("HTTPS MCP requires modern framing and an OAuth token for this vault", asyn
   assert.deepEqual(
     tools.map((e) => [e.tool, e.outcome]),
     [
+      ["read_note_tool", "ok"],
       ["read_note_tool", "ok"],
       ["capture_note_tool", "error"],
       ["capture_note_tool", "error"],

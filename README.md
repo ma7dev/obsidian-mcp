@@ -8,11 +8,9 @@ notes each deployment can read or edit. New configurations are read-only.
 | Same computer as the vault | Local stdio over an OS process pipe |
 | Remote app or server       | Streamable HTTP over TLS with OAuth |
 
-HTTPS requires MCP `2026-07-28` with `server/discover`. Local stdio also
-accepts the older `2025-11-25` handshake that desktop apps such as Cursor
-still use. The previous
-URL-and-token ChatGPT Sites app must be replaced with a native OAuth connector
-that supports this revision.
+HTTPS and local stdio support MCP `2026-07-28` discovery and the
+`2025-11-25` initialize handshake. Remote connections require OAuth.
+Use Streamable HTTP POST for both versions.
 
 ## Get started
 
