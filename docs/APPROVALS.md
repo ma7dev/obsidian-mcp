@@ -123,3 +123,15 @@ Deletion retains a recovery copy under `journal/trash/`. Approval grants and rec
 Existing YAML without `approval_mode` retains legacy `server` proposal mode. Use `chat` mode for a trusted host that supplies conversation metadata. Server proposal mode remains available for clients that handle its approval response.
 
 ChatGPT can still display its own tool confirmation according to app settings; the plugin cannot guarantee that the host will never show additional prompts. Live ChatGPT session metadata and phone behavior require separate acceptance tests.
+
+## One capture per conversation
+
+For chat approval mode, set `single_chat_capture: true` and include the
+capture directory in `auto_create_directories`. The first direct capture
+is reserved for the authenticated actor, host conversation and policy.
+The saved path is remembered across restarts and ordinary grant expiry.
+A different conversation cannot claim it by matching a filename.
+Edits still require the current revision. A second capture, subfolder or
+unrelated edit needs approval or an applicable existing grant. A missing
+conversation ID disables automatic capture. A policy change starts a new
+scope. Use a trusted host that supplies stable, distinct conversation IDs.

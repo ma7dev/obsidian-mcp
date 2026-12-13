@@ -20,6 +20,7 @@ export const policySchema = z
     write: z.array(scope),
     deny: z.array(scope),
     deny_write_names: z.array(z.string().min(1)),
+    single_chat_capture: z.boolean().optional(),
     auto_create_directories: z.array(scope).default([]),
     grant_ttl_hours: z.number().int().min(1).max(168).default(24),
     approval_ttl_minutes: z.number().int().min(1).max(60).default(15),

@@ -315,3 +315,52 @@ test("An agent can edit its own tagged inbox notes and cannot edit another agent
     "other_agent_note",
   );
 });
+test("single capture survives restart and grant expiry, but never crosses chats, actors or policies", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "conversation-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = 1;
+  const make = (chat, actor = "alice", override = {}) => {
+    const p = new Permissions(
+      dir,
+      actor,
+      chat,
+      { ...policy, single_chat_capture: true, ...override },
+      () => now,
+      { capture: { directory: "Inbox" } },
+    );
+    t.after(() => p.close());
+    return p;
+  };
+  const first = make("a"),
+    second = make("b"),
+    create = op("create", "Inbox/capture.md"),
+    saved = "Inbox/first.md";
+  assert.equal(make(undefined).allowed(create), false);
+  assert.equal(first.allowed(op("create", "Inbox/nested/capture.md")), false);
+  assert.equal(first.allowed(create), true);
+  const work = first.execute(create, async () => ({
+    saved: true,
+    path: saved,
+  }));
+  assert.equal(make("a").allowed(create), false);
+  await work;
+  now += 3600001;
+  const resumed = make("a");
+  assert.equal(resumed.allowed(op("edit", saved)), true);
+  assert.equal(resumed.allowed(op("edit", "Inbox/else.md")), false);
+  assert.equal(resumed.allowed(op("delete", saved)), false);
+  assert.equal(resumed.allowed(op("rename", saved)), false);
+  assert.equal(resumed.allowed(create), false);
+  assert.equal(second.allowed(create), true);
+  assert.equal(second.allowed(op("edit", saved)), false);
+  assert.equal(make("a", "bob").allowed(op("edit", saved)), false);
+  assert.equal(
+    make("a", "alice", { deny: ["Other/"] }).allowed(op("edit", saved)),
+    false,
+  );
+  const other = await resumed.execute(
+    op("create", "Inbox/capture.md", { title: "next" }),
+    async () => assert.fail(),
+  );
+  assert.equal(other.status, "approval_required");
+});

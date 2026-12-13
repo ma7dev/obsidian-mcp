@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.13 — Streamable HTTP compatibility and chat captures
+
+- Accept authenticated 2025 initialization alongside modern discovery.
+- Add optional single_chat_capture for one automatic capture per identified conversation and policy. Other edits still require applicable grants. Owner confirmation remains mandatory for deletion and rename.
+
 ## 2026.12.11-rev.10 — One vault, many OAuth agents
 
 - Shared HTTP vaults map each OAuth `client_id` to its own inbox tag via `capture.agents`.

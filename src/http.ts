@@ -189,7 +189,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
           grant.client,
         ),
       {
-        legacy: "reject",
+        legacy: "stateless",
         responseMode: "json",
         maxRequestBodySize: MAX_RPC_BYTES,
       },
